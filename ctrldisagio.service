@@ -1,0 +1,18 @@
+[Unit]
+Description=CtrlDisagio — remapper tastiere (evdev/uinput)
+After=multi-user.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/home/mattia/bho-input-remapper/CtrlDisagio/target/release/ctrldisagio --config /home/mattia/bho-input-remapper/CtrlDisagio/config/default.toml
+Restart=always
+RestartSec=3
+User=root
+KillSignal=SIGTERM
+TimeoutStopSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

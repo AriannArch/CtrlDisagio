@@ -1,0 +1,14 @@
+[device]
+name = ""
+path = ""
+
+[mappings]
+KEY_A.action = "combo"
+KEY_A.keys = ["KEY_LEFTSHIFT", "KEY_A"]
+
+
+[disabled]
+keys = []
+
+[passthrough]
+keys = []

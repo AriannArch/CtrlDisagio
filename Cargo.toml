@@ -1,0 +1,34 @@
+[package]
+name = "ctrldisagio"
+version = "0.1.0"
+edition = "2021"
+description = "Remapper generico per tastiere Linux basato su evdev/uinput"
+license = "MIT"
+
+[lib]
+name = "ctrldisagio"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ctrldisagio"
+path = "src/main.rs"
+
+[[bin]]
+name = "ctrldisagio-gui"
+path = "src/bin/ctrldisagio-gui.rs"
+
+[dependencies]
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+evdev = { version = "0.13", features = ["tokio"] }
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+anyhow = "1"
+thiserror = "2"
+clap = { version = "4", features = ["derive"] }
+nix = { version = "0.29", features = ["signal"] }
+log = "0.4"
+env_logger = "0.11"
+
+[profile.release]
+lto = true
