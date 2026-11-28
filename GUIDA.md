@@ -18,8 +18,13 @@ intercettata; le altre restano intatte.
 
 1. **Apri la GUI**: `./target/release/ctrldisagio-gui`
 2. **Scegli la tastiera** dal menu in alto ("Tastiera: …") e premi **Salva**
-3. **Clicca un tasto** sul layout → **Assegna combinazione** → premi la combo
-   che vuoi (es. Ctrl+A) → **Salva**
+3. **Clicca un tasto** sul layout → due modi per assegnare:
+   - **Assegna graficamente…** (consigliato): si apre una finestrella con
+     una mini-tastiera — clicchi i modificatori (Ctrl/Shift/Alt restano
+     attivati, verdi) e il tasto da eseguire, vedi l'anteprima, premi
+     **Applica**. Nessun tasto selezionato + Applica = rimuove l'assegnazione.
+   - **Assegna combinazione**: premi fisicamente la combo mentre la finestra
+     GUI ha il focus (Esc annulla).
 
 Colori dei tasti: **blu** = rimappato, **rosso** = disabilitato,
 **verde** = passthrough esplicito, grigio = comportamento normale.

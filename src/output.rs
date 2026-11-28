@@ -32,7 +32,38 @@ impl VirtualKeyboard {
             .map_err(|e| Error::Uinput(format!("build uinput fallita: {e}")))?;
 
         log::info!("tastiera virtuale creata");
-        Ok(Self { device })
+        let mut kb = Self { device };
+        kb.grant_node_permissions();
+        Ok(kb)
+    }
+
+    /// udev può applicare i suoi permessi al nodo DOPO la nostra chmod:
+    /// ritentiamo per un secondo, e comunque la regola udev inclusa nel
+    /// progetto (99-ctrldisagio-virtual.rules) rende il fix persistente.
+    fn grant_node_permissions(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let perms = std::fs::Permissions::from_mode(0o666);
+        for delay in [0, 300, 1000] {
+            std::thread::sleep(std::time::Duration::from_millis(delay));
+            if let Ok(nodes) = self.device.enumerate_dev_nodes_blocking() {
+                for node in nodes.flatten() {
+                    match std::fs::set_permissions(&node, perms.clone()) {
+                        Ok(()) => {
+                            log::info!("nodo virtuale {node:?}: permessi 0666 applicati");
+                            // verifica: se udev ha già ripristinato 660, riproviamo
+                            let cur = std::fs::metadata(&node)
+                                .map(|m| m.permissions().mode() & 0o777)
+                                .unwrap_or(0);
+                            if cur == 0o666 {
+                                return;
+                            }
+                        }
+                        Err(e) => log::warn!("chmod su {node:?} fallito: {e}"),
+                    }
+                }
+            }
+        }
+        log::warn!("permessi 0666 non confermati: installa la regola udev 99-ctrldisagio-virtual.rules");
     }
 
     /// Emette un batch di eventi; `emit` aggiunge automaticamente SYN_REPORT.

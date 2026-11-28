@@ -136,7 +136,12 @@ struct RemapperGui {
     error: Option<String>,
     selected: Option<String>,
     capturing: bool,
+    /// Finestrella con mini-tastiera grafica: aperta? modificatori scelti, tasti scelti
+    graphic_open: bool,
+    graphic_mods: BTreeSet<String>,
+    graphic_keys: Vec<String>,
     held_modifiers: BTreeSet<String>,
+    last_scan: std::time::Instant,
     /// code → nome evdev
     reverse_keys: HashMap<u16, String>,
     /// dispositivi aperti in sola lettura per la cattura
@@ -170,7 +175,11 @@ impl RemapperGui {
             error,
             selected: None,
             capturing: false,
+            graphic_open: false,
+            graphic_mods: BTreeSet::new(),
+            graphic_keys: Vec::new(),
             held_modifiers: BTreeSet::new(),
+            last_scan: std::time::Instant::now(),
             reverse_keys,
             devices,
         }
@@ -201,11 +210,47 @@ impl RemapperGui {
         }
     }
 
+    /// Cattura la combo dagli eventi della finestra egui (tastiera di sistema:
+    /// funziona sempre, nessun permesso richiesto). Escape annulla.
+    fn poll_window_capture(&mut self, ctx: &egui::Context) {
+        if !self.capturing {
+            return;
+        }
+        let events = ctx.input(|i| i.raw.events.clone());
+        for ev in events {
+            let egui::Event::Key { key, pressed, modifiers, .. } = ev else { continue };
+            // aggiorna l'anteprima dei modificatori tenuti
+            self.held_modifiers = modifiers_set(&modifiers);
+            if pressed && key == egui::Key::Escape {
+                self.capturing = false;
+                self.held_modifiers.clear();
+                self.status = "cattura annullata".into();
+                return;
+            }
+            if !pressed {
+                continue;
+            }
+            if let Some(name) = egui_key_to_evdev(key) {
+                let mut combo = modifiers_list(&modifiers);
+                combo.push(name);
+                self.apply_combo(combo);
+                self.capturing = false;
+                self.held_modifiers.clear();
+                return;
+            }
+        }
+    }
+
     /// Poll di tutti i dispositivi: aggiorna modificatori tenuti e cattura combo.
     fn poll_capture(&mut self) {
         if !self.capturing {
-            // aggiorna comunque i modificatori tenuti (così la UI è viva)
             return;
+        }
+        // I nodi evdev possono cambiare (rinumerazione, tastiera virtuale
+        // creata dopo l'avvio della GUI): ri-scansiona periodicamente.
+        if self.last_scan.elapsed() > std::time::Duration::from_secs(2) {
+            self.devices = open_input_devices();
+            self.last_scan = std::time::Instant::now();
         }
         let Self {
             devices,
@@ -303,6 +348,35 @@ impl RemapperGui {
     }
 }
 
+/// Bottone della mini-tastiera grafica. I modificatori sono toggle; gli altri
+/// tasti si aggiungono alla combo (evidenziati se già scelti).
+fn graphic_key(ui: &mut egui::Ui, label: &str, _name: &str, w: f32, h: f32, active: bool) -> bool {
+    let fill = if active {
+        egui::Color32::from_rgb(40, 160, 90)
+    } else {
+        egui::Color32::from_rgb(60, 60, 60)
+    };
+    let btn = egui::Button::new(egui::RichText::new(label).size(10.0))
+        .min_size(egui::vec2(w, h))
+        .fill(fill);
+    ui.add(btn).clicked()
+}
+
+/// Click su un tasto della mini-tastiera: se è un modificatore lo attiva/
+/// disattiva; altrimenti lo aggiunge (o rimuove) dai tasti della combo.
+fn toggle_or_push(mods: &mut BTreeSet<String>, keys: &mut Vec<String>, name: &str) {
+    if MODIFIERS.contains(&normalize_modifier(name)) {
+        let norm = normalize_modifier(name).to_string();
+        if !mods.remove(&norm) {
+            mods.insert(norm);
+        }
+    } else if let Some(pos) = keys.iter().position(|k| k == name) {
+        keys.remove(pos);
+    } else {
+        keys.push(name.to_string());
+    }
+}
+
 fn normalize_modifier(name: &str) -> &str {
     // normalizza i modificatori destri ai corrispettivi sinistri per
     // generare combo più pulite
@@ -313,6 +387,78 @@ fn normalize_modifier(name: &str) -> &str {
         "KEY_RIGHTMETA" => "KEY_LEFTMETA",
         other => other,
     }
+}
+
+/// Modificatori attualmente tenuti (da egui Modifiers).
+fn modifiers_set(m: &egui::Modifiers) -> BTreeSet<String> {
+    let mut set = BTreeSet::new();
+    if m.ctrl { set.insert("KEY_LEFTCTRL".into()); }
+    if m.shift { set.insert("KEY_LEFTSHIFT".into()); }
+    if m.alt { set.insert("KEY_LEFTALT".into()); }
+    if m.mac_cmd || m.command { set.insert("KEY_LEFTMETA".into()); }
+    set
+}
+
+fn modifiers_list(m: &egui::Modifiers) -> Vec<String> {
+    modifiers_set(m).into_iter().collect()
+}
+
+/// Converte un tasto egui nel nome evdev corrispondente.
+fn egui_key_to_evdev(key: egui::Key) -> Option<String> {
+    use egui::Key as K;
+    Some(match key {
+        K::ArrowDown => "KEY_DOWN",
+        K::ArrowLeft => "KEY_LEFT",
+        K::ArrowRight => "KEY_RIGHT",
+        K::ArrowUp => "KEY_UP",
+        K::Escape => "KEY_ESC",
+        K::Tab => "KEY_TAB",
+        K::Backspace => "KEY_BACKSPACE",
+        K::Enter => "KEY_ENTER",
+        K::Space => "KEY_SPACE",
+        K::Insert => "KEY_INSERT",
+        K::Delete => "KEY_DELETE",
+        K::Home => "KEY_HOME",
+        K::End => "KEY_END",
+        K::PageUp => "KEY_PAGEUP",
+        K::PageDown => "KEY_PAGEDOWN",
+        K::Colon => "KEY_SEMICOLON",
+        K::Comma => "KEY_COMMA",
+        K::Backslash => "KEY_BACKSLASH",
+        K::Slash => "KEY_SLASH",
+        K::Pipe => "KEY_BACKSLASH",
+        K::OpenBracket => "KEY_LEFTBRACE",
+        K::CloseBracket => "KEY_RIGHTBRACE",
+        K::OpenCurlyBracket => "KEY_LEFTBRACE",
+        K::CloseCurlyBracket => "KEY_RIGHTBRACE",
+        K::Backtick => "KEY_GRAVE",
+        K::Minus => "KEY_MINUS",
+        K::Period => "KEY_DOT",
+        K::Plus => "KEY_KPPLUS",
+        K::Equals => "KEY_EQUAL",
+        K::Semicolon => "KEY_SEMICOLON",
+        K::Quote => "KEY_APOSTROPHE",
+        K::Num0 => "KEY_0",
+        K::Num1 => "KEY_1",
+        K::Num2 => "KEY_2",
+        K::Num3 => "KEY_3",
+        K::Num4 => "KEY_4",
+        K::Num5 => "KEY_5",
+        K::Num6 => "KEY_6",
+        K::Num7 => "KEY_7",
+        K::Num8 => "KEY_8",
+        K::Num9 => "KEY_9",
+        _ => {
+            // lettere e F-tasti: i nomi delle varianti coincidono
+            let name = format!("{key:?}").to_uppercase();
+            if name.len() == 1 || (name.starts_with('F') && name[1..].parse::<u8>().is_ok()) {
+                Box::leak(format!("KEY_{name}").into_boxed_str())
+            } else {
+                return None;
+            }
+        }
+    }
+    .to_string())
 }
 
 fn open_input_devices() -> Vec<Device> {
@@ -385,6 +531,7 @@ fn format_toml_list<'a, I: Iterator<Item = &'a String>>(items: I) -> String {
 
 impl eframe::App for RemapperGui {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_window_capture(ctx);
         self.poll_capture();
 
         egui::TopBottomPanel::top("top").show(ctx, |ui| {
@@ -440,6 +587,8 @@ impl eframe::App for RemapperGui {
             .min_width(280.0)
             .show(ctx, |ui| self.editor_panel(ui));
 
+        self.show_graphic_window(ctx);
+
         egui::CentralPanel::default().show(ctx, |ui| {
             let unit = (ui.available_width() - 20.0) / 15.0;
             let kh = 34.0;
@@ -494,6 +643,75 @@ impl RemapperGui {
         ui.add(btn).on_hover_text(hover).clicked()
     }
 
+    /// Finestrella con mini-tastiera grafica: clicchi i modificatori (toggle)
+    /// e i tasti da eseguire, poi Applica.
+    fn show_graphic_window(&mut self, ctx: &egui::Context) {
+        if !self.graphic_open {
+            return;
+        }
+        let Some(key) = self.selected.clone() else {
+            self.graphic_open = false;
+            return;
+        };
+        let mut open = self.graphic_open;
+        egui::Window::new(format!("Assegna a {}", key_display_name(&key)))
+            .open(&mut open)
+            .resizable(false)
+            .show(ctx, |ui| {
+                let unit = 38.0;
+                let kh = 30.0;
+
+                // mini-tastiera: modificatori in evidenza come toggle
+                for (label, name, w) in FUNCTION_ROW {
+                    if graphic_key(ui, label, name, w * unit * 0.8, kh, self.graphic_mods.contains(*name)) {
+                        toggle_or_push(&mut self.graphic_mods, &mut self.graphic_keys, name);
+                    }
+                }
+                for row in MAIN_ROWS {
+                    ui.horizontal(|ui| {
+                        for (label, name, w) in *row {
+                            let active = self.graphic_mods.contains(*name)
+                                || self.graphic_keys.iter().any(|k| k == name);
+                            if graphic_key(ui, label, name, w * unit * 0.8, kh, active) {
+                                toggle_or_push(&mut self.graphic_mods, &mut self.graphic_keys, name);
+                            }
+                        }
+                    });
+                }
+                ui.add_space(6.0);
+
+                // anteprima combo
+                let mut combo: Vec<String> = self.graphic_mods.iter().cloned().collect();
+                combo.extend(self.graphic_keys.iter().cloned());
+                if combo.is_empty() {
+                    ui.weak("Nessun tasto selezionato (Applica = rimuovi assegnazione)");
+                } else {
+                    ui.strong(
+                        combo.iter().map(|k| key_display_name(k)).collect::<Vec<_>>().join(" + "),
+                    );
+                }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Applica").clicked() {
+                        if combo.is_empty() {
+                            self.remove_assignment();
+                        } else {
+                            self.apply_combo(combo);
+                        }
+                        self.graphic_open = false;
+                    }
+                    if ui.button("Pulisci").clicked() {
+                        self.graphic_mods.clear();
+                        self.graphic_keys.clear();
+                    }
+                    if ui.button("Chiudi").clicked() {
+                        self.graphic_open = false;
+                    }
+                });
+            });
+        self.graphic_open = open;
+    }
+
     fn editor_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("Assegnazione");
         ui.separator();
@@ -514,7 +732,7 @@ impl RemapperGui {
         ui.add_space(10.0);
 
         if self.capturing {
-            ui.label("Premi ora la combinazione…");
+            ui.label("Clicca su questa finestra e premi la combinazione… (Esc annulla)");
             if !self.held_modifiers.is_empty() {
                 let mods: Vec<String> = self
                     .held_modifiers
@@ -530,6 +748,11 @@ impl RemapperGui {
         } else if ui.button("Assegna combinazione").clicked() {
             self.capturing = true;
             self.held_modifiers.clear();
+        }
+        if ui.button("Assegna graficamente…").clicked() {
+            self.graphic_open = true;
+            self.graphic_mods.clear();
+            self.graphic_keys.clear();
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {

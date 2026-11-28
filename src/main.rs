@@ -152,6 +152,36 @@ fn run(cfg_path: &PathBuf) -> Result<()> {
                     mapper.replace_config(&new_cfg);
                     log::info!("modalità emergenza disattivata dal ricaricamento");
                     EMERGENCY.store(false, std::sync::atomic::Ordering::Relaxed);
+
+                    // Se è cambiato il dispositivo di destinazione, riaggancia.
+                    match device::find(&new_cfg.device_path, &new_cfg.device_name) {
+                        Ok(new_info) if new_info.path != kb.info.path => {
+                            log::info!(
+                                "dispositivo di destinazione cambiato: {} → {} su {}",
+                                kb.info.name,
+                                new_info.name,
+                                new_info.path.display()
+                            );
+                            kb.release();
+                            match input::GrabbedKeyboard::open(&new_info) {
+                                Ok(fresh) => kb = fresh,
+                                Err(e) => {
+                                    log::error!("riapertura fallita: {e}; tento la riconnessione");
+                                    kb = input::GrabbedKeyboard::reconnect(
+                                        &new_cfg.device_path,
+                                        &new_cfg.device_name,
+                                    )?;
+                                }
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(e) => {
+                            log::error!(
+                                "nuovo dispositivo di destinazione non trovato: {e}; resto su \"{}\"",
+                                kb.info.name
+                            );
+                        }
+                    }
                 }
                 Err(e) => {
                     log::error!("ricaricamento rifiutato, config precedente conservata: {e}");
