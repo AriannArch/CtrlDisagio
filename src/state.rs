@@ -17,6 +17,8 @@ pub struct SharedState {
     pub reload_requested: AtomicBool,
     /// Richiesta di arresto pulito (SIGINT/SIGTERM).
     pub shutdown_requested: AtomicBool,
+    /// Ultimo mtime conosciuto del file di configurazione.
+    pub last_mtime: Option<std::time::SystemTime>,
 }
 
 static STATE: OnceLock<Mutex<SharedState>> = OnceLock::new();
@@ -56,5 +58,20 @@ pub fn track_virtual_release(code: u16) {
     with_state(|s| {
         s.pressed_virtual.remove(&code);
     });
+}
+
+/// Verifica se l'mtime del file è cambiato dall'ultimo controllo.
+/// Lo stato vive in `SharedState` (niente `static mut`).
+pub fn file_mtime_changed(path: &std::path::Path) -> bool {
+    let mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    with_state(|s| {
+        let changed = match (s.last_mtime, &mtime) {
+            (None, Some(_)) => true,
+            (Some(a), Some(b)) => a != *b,
+            _ => false,
+        };
+        s.last_mtime = mtime;
+        changed
+    })
 }
 

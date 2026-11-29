@@ -1,0 +1,4 @@
+# Rende leggibile la tastiera virtuale di CtrlDisagio agli utenti del
+# gruppo input (e con ACL uaccess via logind). Copiare in
+# /etc/udev/rules.d/ e ricaricare: sudo udevadm control --reload-rules
+SUBSYSTEM=="input", ATTRS{name}=="ctrldisagio virtual keyboard", MODE="0666"

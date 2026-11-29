@@ -85,6 +85,12 @@ impl GrabbedKeyboard {
         log::info!("grab rilasciato su {}", self.info.path.display());
     }
 
+    /// File descriptor del dispositivo, per poll(2)/epoll.
+    pub fn raw_fd(&self) -> std::os::fd::RawFd {
+        use std::os::fd::AsRawFd;
+        self.device.as_raw_fd()
+    }
+
     /// Riconnette dopo una disconnessione: cerca nuovamente la tastiera.
     pub fn reconnect(cfg_path: &str, cfg_name: &str) -> Result<Self> {
         let info = crate::device::find(cfg_path, cfg_name)?;

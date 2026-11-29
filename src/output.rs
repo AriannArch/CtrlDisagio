@@ -6,6 +6,11 @@ use evdev::{
 };
 
 /// Tastiera virtuale: tutte le applicazioni ricevono gli input solo da qui.
+///
+/// Nota: i LED (Caps/Num Lock) non sono dichiarati tra le capability perché
+/// il builder uinput di evdev 0.13 non lo supporta: gli eventi EV_LED inoltrati
+/// dalla tastiera fisica vengono scartati silenziosamente dal kernel e il LED
+/// della tastiera fisica potrebbe non sincronizzarsi (limitazione documentata).
 pub struct VirtualKeyboard {
     device: VirtualDevice,
 }
@@ -78,7 +83,7 @@ impl VirtualKeyboard {
 
     /// Emette un evento generico (usato per inoltrare EV_MSC e simili).
     pub fn emit_raw(&mut self, ev: &InputEvent) -> Result<()> {
-        self.emit(&[ev.clone()])
+        self.emit(std::slice::from_ref(ev))
     }
 
     /// Rilascia tutti i tasti ancora premuti: usato all'arresto e in
